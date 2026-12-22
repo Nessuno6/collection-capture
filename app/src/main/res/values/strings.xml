@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Save to Collection</string>
+    <string name="service_desc">Captures your screen and sends it to My Collection when triggered from your shortcut.</string>
+    <string name="shortcut_settings">Settings</string>
+</resources>

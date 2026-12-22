@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="open_setup"
+        android:enabled="true"
+        android:icon="@drawable/oui_tw_ic_ab_setting_mtrl"
+        android:shortcutShortLabel="@string/shortcut_settings"
+        android:shortcutLongLabel="@string/shortcut_settings">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.nessuno6.collectioncapture"
+            android:targetClass="com.nessuno6.collectioncapture.SetupActivity" />
+    </shortcut>
+</shortcuts>
