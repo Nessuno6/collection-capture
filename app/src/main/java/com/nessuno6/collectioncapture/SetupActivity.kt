@@ -158,7 +158,6 @@ private fun SetupScreen(
                     value = if (serviceActive) "Ready" else null,
                     summary = if (serviceActive) null else "Off",
                     leadingIcon = painterResource(R.drawable.oui_ic_screen_capture),
-                    leadingCircleColor = if (serviceActive) c.positive else c.warning,
                     showDivider = serviceActive,
                     trailing = {
                         OneUiTextButton(if (serviceActive) "Settings" else "Enable", onClick = onOpenAccessibility)
@@ -184,7 +183,6 @@ private fun SetupScreen(
                     title = "Version ${BuildConfig.VERSION_NAME}",
                     value = if (updateInfo?.hasUpdate == true) "Update ${updateInfo?.latestVersion}" else null,
                     leadingIcon = painterResource(R.drawable.oui_ic_info),
-                    leadingCircleColor = c.accent,
                     showDivider = updateInfo?.hasUpdate == true,
                     trailing = {
                         if (checkingUpdate) {
