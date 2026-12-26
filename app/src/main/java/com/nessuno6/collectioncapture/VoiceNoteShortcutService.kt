@@ -77,13 +77,18 @@ class VoiceNoteShortcutService : AccessibilityService() {
             runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(cb) }
         }
         buttonCallback = null
-        fallbackOverlay?.dismissOverlay()
+        val hadFallbackActive = fallbackOverlay?.isActive() == true
+        if (hadFallbackActive) {
+            fallbackOverlay?.finishAndSave()
+        } else {
+            fallbackOverlay?.dismissOverlay()
+        }
         fallbackOverlay = null
         if (activeInstance === this) activeInstance = null
 
-        // If toggled OFF via Side + Volume up outside Settings, also open the overlay via
-        // CollectionCaptureService so every single Side + Volume up press works!
-        if (CollectionCaptureService.isVoiceComboEnabled(this) && !isSettingsPackage(currentPkg)) {
+        // If toggled OFF via Side + Volume up outside Settings, also toggle/save or open the
+        // translucent My Collection voice recorder so every Side + Volume up press works!
+        if (!hadFallbackActive && CollectionCaptureService.isVoiceComboEnabled(this) && !isSettingsPackage(currentPkg)) {
             triggerFromUnbind()
         }
         return super.onUnbind(intent)
@@ -96,12 +101,12 @@ class VoiceNoteShortcutService : AccessibilityService() {
         if (now - lastLaunchUptimeMs < TRIGGER_DEBOUNCE_MS) return
         lastLaunchUptimeMs = now
 
-        // Prefer CollectionCaptureService's TYPE_ACCESSIBILITY_OVERLAY (stays alive across shortcut toggles)
+        // Prefer launching My Collection's translucent VoiceCaptureOverlayActivity (real TOP
+        // Activity with full While-In-Use mic access on Android 11–17, zero background mic silencing).
+        val ctx: Context = CollectionCaptureService.activeServiceContext() ?: this
+        if (launchVoiceOverlay(ctx)) return
         if (CollectionCaptureService.showNativeVoiceOverlay()) return
-        // Else show directly on this service's own TYPE_ACCESSIBILITY_OVERLAY
-        if (fallbackOverlay?.showAndListen() == true) return
-        // Else fall back to launching My Collection's VoiceCaptureOverlayActivity
-        launchVoiceOverlay(this)
+        fallbackOverlay?.showAndListen()
     }
 
     private fun triggerFromUnbind() {
@@ -109,9 +114,9 @@ class VoiceNoteShortcutService : AccessibilityService() {
         if (now - lastLaunchUptimeMs < TRIGGER_DEBOUNCE_MS) return
         lastLaunchUptimeMs = now
 
-        if (CollectionCaptureService.showNativeVoiceOverlay()) return
         val ctx: Context = CollectionCaptureService.activeServiceContext() ?: this
-        launchVoiceOverlay(ctx)
+        if (launchVoiceOverlay(ctx)) return
+        CollectionCaptureService.showNativeVoiceOverlay()
     }
 
     private fun resolveCurrentForegroundPackage(): String {
@@ -144,7 +149,7 @@ class VoiceNoteShortcutService : AccessibilityService() {
                 pkg.startsWith("com.samsung.android.accessibility")
         }
 
-        fun launchVoiceOverlay(context: Context) {
+        fun launchVoiceOverlay(context: Context): Boolean {
             val installed = runCatching {
                 context.packageManager.getPackageInfo(CollectionCaptureService.MY_COLLECTION_PACKAGE, 0)
                 true
@@ -152,7 +157,7 @@ class VoiceNoteShortcutService : AccessibilityService() {
 
             if (!installed) {
                 Toast.makeText(context.applicationContext, "Install My Collection first", Toast.LENGTH_SHORT).show()
-                return
+                return false
             }
 
             runCatching {
@@ -170,6 +175,7 @@ class VoiceNoteShortcutService : AccessibilityService() {
                     CollectionCaptureService.MY_COLLECTION_PACKAGE,
                     "${CollectionCaptureService.MY_COLLECTION_PACKAGE}.capture.VoiceCaptureOverlayActivity",
                 )
+                putExtra(CollectionCaptureService.EXTRA_TOGGLE_SAVE, true)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
 
@@ -192,13 +198,18 @@ class VoiceNoteShortcutService : AccessibilityService() {
                     context.startActivity(intent)
                 }
                 true
+            }.onFailure { err ->
+                Log.w(TAG, "PendingIntent launch of VoiceCaptureOverlayActivity failed, trying direct startActivity", err)
             }.getOrDefault(false)
 
-            if (!launched) {
-                runCatching { context.startActivity(intent) }.onFailure {
-                    Toast.makeText(context.applicationContext, "Unable to start voice capture", Toast.LENGTH_SHORT).show()
-                }
-            }
+            if (launched) return true
+
+            return runCatching {
+                context.startActivity(intent)
+                true
+            }.onFailure { err ->
+                Log.e(TAG, "Direct launch of VoiceCaptureOverlayActivity failed", err)
+            }.getOrDefault(false)
         }
     }
 }

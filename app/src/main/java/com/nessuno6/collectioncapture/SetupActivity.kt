@@ -101,11 +101,7 @@ class SetupActivity : ComponentActivity() {
                         CollectionCaptureService.requestCapture(delayMs = 350L)
                     },
                     onTestVoice = {
-                        if (!micGrantedState) {
-                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        } else {
-                            CollectionCaptureService.requestVoiceCapture(this)
-                        }
+                        CollectionCaptureService.requestVoiceCapture(this)
                     },
                 )
             }
@@ -257,9 +253,9 @@ private fun SetupScreen(
                         },
                     )
                     OneUiListRow(
-                        title = "Microphone (on-device voice)",
+                        title = "Microphone (fallback overlay)",
                         value = if (micGranted) "Allowed" else null,
-                        summary = if (micGranted) null else "Required to transcribe voice notes inside the floating pill",
+                        summary = if (micGranted) null else "Optional fallback; My Collection records audio directly in its floating pill",
                         showDivider = true,
                         trailing = if (!micGranted) {
                             { OneUiTextButton("Allow", onClick = onRequestMic) }
@@ -281,7 +277,7 @@ private fun SetupScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Press Side and Volume up together from any screen to record a voice note. When you finish speaking, System Intelligence transcribes it on-device (Italian or English) and sends the transcript to your paired device for analysis.",
+                    text = "Press Side and Volume up together from any screen to record a voice note and save the audio file. Press again or tap ✓ to stop; System Intelligence transcribes it afterward (Italian or English) and offloads analysis to your paired device.",
                     style = OneUi.type.listSecondary,
                     color = c.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp),

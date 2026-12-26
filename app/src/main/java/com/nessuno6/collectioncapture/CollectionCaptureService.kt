@@ -111,9 +111,13 @@ class CollectionCaptureService : AccessibilityService() {
     fun triggerVoiceCapture() {
         mainHandler.post {
             triggerHaptic()
-            val shown = voiceOverlay?.showAndListen() == true
-            if (!shown) {
-                VoiceNoteShortcutService.launchVoiceOverlay(this)
+            // Prefer launching My Collection's translucent VoiceCaptureOverlayActivity first:
+            // AccessibilityService has BAL exemption (mIsAllowedBgActivityStartsByBinding=true),
+            // and a real TOP translucent Activity gets full Android 11–17 While-In-Use microphone
+            // access (avoiding background AccessibilityService mic silencing) and prompts for
+            // RECORD_AUDIO on the spot if needed.
+            if (!VoiceNoteShortcutService.launchVoiceOverlay(this)) {
+                voiceOverlay?.showAndListen()
             }
         }
     }
@@ -359,6 +363,7 @@ class CollectionCaptureService : AccessibilityService() {
         const val ACTION_SAVE_VOICE_NOTE = "com.nessuno6.mycollection.ACTION_SAVE_VOICE_NOTE"
         const val ACTION_SAVE_VOICE_AUDIO = "com.nessuno6.mycollection.ACTION_SAVE_VOICE_AUDIO"
         const val ACTION_VOICE_OVERLAY = "com.nessuno6.mycollection.ACTION_VOICE_OVERLAY"
+        const val EXTRA_TOGGLE_SAVE = "extra_toggle_save"
         const val EXTRA_TRANSCRIPT = "extra_transcript"
         const val EXTRA_DURATION_MS = "extra_duration_ms"
         const val EXTRA_SOURCE_PACKAGE = "extra_source_package"
@@ -410,11 +415,10 @@ class CollectionCaptureService : AccessibilityService() {
                 svc.triggerVoiceCapture()
                 return true
             }
-            if (VoiceNoteShortcutService.showNativeVoiceOverlay()) {
+            if (VoiceNoteShortcutService.launchVoiceOverlay(context)) {
                 return true
             }
-            VoiceNoteShortcutService.launchVoiceOverlay(context)
-            return true
+            return VoiceNoteShortcutService.showNativeVoiceOverlay()
         }
     }
 }
