@@ -2,5 +2,7 @@
 <resources>
     <string name="app_name">Save to Collection</string>
     <string name="service_desc">Captures your screen and sends it to My Collection when triggered from your shortcut.</string>
+    <string name="voice_service_label">My Collection voice note</string>
+    <string name="voice_service_desc">Starts the floating My Collection voice note recorder when you press the Side and Volume up buttons together.</string>
     <string name="shortcut_settings">Settings</string>
 </resources>

@@ -1,11 +1,16 @@
 package com.nessuno6.collectioncapture
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +31,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -60,29 +67,66 @@ import com.nessuno6.collectioncapture.updater.UpdateInfo
 import kotlinx.coroutines.launch
 
 class SetupActivity : ComponentActivity() {
+    private var micGrantedState by mutableStateOf(false)
+
+    private val micPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        micGrantedState = granted
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        micGrantedState = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
         setContent {
             OneUiTheme {
                 SetupScreen(
+                    micGranted = micGrantedState,
+                    onRequestMic = { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                     onOpenAccessibility = {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    },
+                    onOpenOverlayPermission = {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:$packageName"),
+                            ),
+                        )
                     },
                     onTestCapture = {
                         moveTaskToBack(true)
                         CollectionCaptureService.requestCapture(delayMs = 350L)
                     },
+                    onTestVoice = {
+                        if (!micGrantedState) {
+                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            CollectionCaptureService.requestVoiceCapture(this)
+                        }
+                    },
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        micGrantedState = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
     }
 }
 
 @Composable
 private fun SetupScreen(
+    micGranted: Boolean,
+    onRequestMic: () -> Unit,
     onOpenAccessibility: () -> Unit,
+    onOpenOverlayPermission: () -> Unit,
     onTestCapture: () -> Unit,
+    onTestVoice: () -> Unit,
 ) {
     val c = OneUi.colors
     val ctx = LocalContext.current
@@ -90,6 +134,9 @@ private fun SetupScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var serviceActive by remember { mutableStateOf(CollectionCaptureService.isRunning()) }
+    var voiceServiceActive by remember { mutableStateOf(VoiceNoteShortcutService.isRunning()) }
+    var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
+    var voiceComboEnabled by remember { mutableStateOf(CollectionCaptureService.isVoiceComboEnabled(ctx)) }
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var downloadingUpdate by remember { mutableStateOf(false) }
@@ -99,6 +146,8 @@ private fun SetupScreen(
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 serviceActive = CollectionCaptureService.isRunning()
+                voiceServiceActive = VoiceNoteShortcutService.isRunning()
+                canDrawOverlays = Settings.canDrawOverlays(ctx)
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -133,9 +182,9 @@ private fun SetupScreen(
                     .background(
                         Brush.linearGradient(
                             listOf(
-                                Color(0xFF7C4DFF), // ONEUI-OK: brand gradient
-                                Color(0xFFFF4D8D), // ONEUI-OK: brand gradient
-                                Color(0xFFFF8A3D), // ONEUI-OK: brand gradient
+                                Color(0xFF5CAEFF), // ONEUI-OK: icon blue gradient
+                                Color(0xFF2E74F8), // ONEUI-OK: icon blue gradient
+                                Color(0xFF1744BE), // ONEUI-OK: icon blue gradient
                             ),
                         ),
                     ),
@@ -169,11 +218,74 @@ private fun SetupScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        horizontalArrangement = Arrangement.Center,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                     ) {
                         OneUiCapsuleButton("Test capture", onClick = onTestCapture)
+                        OneUiCapsuleButton("Voice note", onClick = onTestVoice)
                     }
                 }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Column(Modifier.fillMaxWidth()) {
+                OneUiCardGroup {
+                    OneUiListRow(
+                        title = "Voice note shortcut",
+                        value = if (voiceComboEnabled) "Side & Volume up" else "Off",
+                        showDivider = true,
+                        trailing = {
+                            Switch(
+                                checked = voiceComboEnabled,
+                                onCheckedChange = { enabled ->
+                                    voiceComboEnabled = enabled
+                                    CollectionCaptureService.setVoiceComboEnabled(ctx, enabled)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFFFCFCFF),
+                                    checkedTrackColor = c.accent,
+                                    uncheckedThumbColor = Color(0xFFFCFCFF),
+                                    uncheckedTrackColor = c.divider,
+                                    uncheckedBorderColor = Color.Transparent,
+                                ),
+                            )
+                        },
+                        onClick = {
+                            val next = !voiceComboEnabled
+                            voiceComboEnabled = next
+                            CollectionCaptureService.setVoiceComboEnabled(ctx, next)
+                        },
+                    )
+                    OneUiListRow(
+                        title = "Microphone (on-device voice)",
+                        value = if (micGranted) "Allowed" else null,
+                        summary = if (micGranted) null else "Required to transcribe voice notes inside the floating pill",
+                        showDivider = true,
+                        trailing = if (!micGranted) {
+                            { OneUiTextButton("Allow", onClick = onRequestMic) }
+                        } else {
+                            null
+                        },
+                        onClick = if (!micGranted) onRequestMic else null,
+                    )
+                    OneUiListRow(
+                        title = "Assign Side + Volume up",
+                        value = if (voiceServiceActive) "Ready" else null,
+                        summary = "In Accessibility → Installed apps → My Collection voice note, turn on the shortcut for Side and Volume up buttons",
+                        showDivider = false,
+                        trailing = {
+                            OneUiTextButton("Set up", onClick = onOpenAccessibility)
+                        },
+                        onClick = onOpenAccessibility,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Press Side and Volume up together from any screen to record a voice note. When you finish speaking, System Intelligence transcribes it on-device (Italian or English) and sends the transcript to your paired device for analysis.",
+                    style = OneUi.type.listSecondary,
+                    color = c.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
             }
 
             Spacer(Modifier.height(14.dp))

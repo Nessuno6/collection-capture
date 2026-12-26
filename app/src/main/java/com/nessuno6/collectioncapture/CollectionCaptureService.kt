@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -16,10 +17,12 @@ import android.graphics.Shader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.Display
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -41,9 +44,78 @@ class CollectionCaptureService : AccessibilityService() {
     @Volatile
     private var isCapturing: Boolean = false
 
+    private var volUpPressed: Boolean = false
+    private var powerPressed: Boolean = false
+    private var volUpDownAtMs: Long = 0L
+    private var powerDownAtMs: Long = 0L
+    private var lastVoiceTriggerAtMs: Long = 0L
+    private var suppressNextVolUpRelease: Boolean = false
+
+    private var voiceOverlay: BixbyVoiceOverlayController? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeInstance = this
+        voiceOverlay = BixbyVoiceOverlayController(this)
+    }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (!isVoiceComboEnabled(this)) return super.onKeyEvent(event)
+        val code = event.keyCode
+        if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_POWER) {
+            return super.onKeyEvent(event)
+        }
+        val now = SystemClock.uptimeMillis()
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                if (event.repeatCount > 0) return suppressNextVolUpRelease
+                if (code == KeyEvent.KEYCODE_VOLUME_UP) {
+                    volUpPressed = true
+                    volUpDownAtMs = now
+                    if (powerPressed && (now - powerDownAtMs) <= CHORD_WINDOW_MS &&
+                        (now - lastVoiceTriggerAtMs) > COMBO_COOLDOWN_MS
+                    ) {
+                        lastVoiceTriggerAtMs = now
+                        suppressNextVolUpRelease = true
+                        mainHandler.post { triggerVoiceCapture() }
+                        return true
+                    }
+                } else {
+                    powerPressed = true
+                    powerDownAtMs = now
+                    if (volUpPressed && (now - volUpDownAtMs) <= CHORD_WINDOW_MS &&
+                        (now - lastVoiceTriggerAtMs) > COMBO_COOLDOWN_MS
+                    ) {
+                        lastVoiceTriggerAtMs = now
+                        suppressNextVolUpRelease = true
+                        mainHandler.post { triggerVoiceCapture() }
+                        return true
+                    }
+                }
+            }
+            KeyEvent.ACTION_UP -> {
+                if (code == KeyEvent.KEYCODE_VOLUME_UP) {
+                    volUpPressed = false
+                    if (suppressNextVolUpRelease) {
+                        suppressNextVolUpRelease = false
+                        return true
+                    }
+                } else {
+                    powerPressed = false
+                }
+            }
+        }
+        return super.onKeyEvent(event)
+    }
+
+    fun triggerVoiceCapture() {
+        mainHandler.post {
+            triggerHaptic()
+            val shown = voiceOverlay?.showAndListen() == true
+            if (!shown) {
+                VoiceNoteShortcutService.launchVoiceOverlay(this)
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -62,6 +134,8 @@ class CollectionCaptureService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        voiceOverlay?.dismissOverlay()
+        voiceOverlay = null
         if (activeInstance === this) activeInstance = null
         ioExecutor.shutdownNow()
         super.onDestroy()
@@ -79,6 +153,9 @@ class CollectionCaptureService : AccessibilityService() {
                 .takeIf { it != packageName }
                 .orEmpty()
         }
+        val pageContext = runCatching {
+            ActiveUrlExtractor.extract(this, foregroundPkg)
+        }.getOrDefault(ExtractedPageContext())
 
         takeScreenshot(
             Display.DEFAULT_DISPLAY,
@@ -111,7 +188,7 @@ class CollectionCaptureService : AccessibilityService() {
                             }
                             softBitmap.recycle()
 
-                            sendToMyCollection(outFile, foregroundPkg)
+                            sendToMyCollection(outFile, foregroundPkg, pageContext)
                         } catch (t: Throwable) {
                             mainHandler.post {
                                 Toast.makeText(
@@ -138,7 +215,7 @@ class CollectionCaptureService : AccessibilityService() {
         )
     }
 
-    private fun sendToMyCollection(pngFile: File, sourcePkg: String) {
+    private fun sendToMyCollection(pngFile: File, sourcePkg: String, pageContext: ExtractedPageContext) {
         val isTargetInstalled = runCatching {
             packageManager.getPackageInfo(MY_COLLECTION_PACKAGE, 0)
             true
@@ -172,6 +249,9 @@ class CollectionCaptureService : AccessibilityService() {
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(EXTRA_SOURCE_PACKAGE, sourcePkg)
             putExtra(EXTRA_SOURCE_APP, sourceAppName)
+            if (pageContext.url.isNotBlank()) putExtra(EXTRA_SOURCE_URL, pageContext.url)
+            if (pageContext.mediaTitle.isNotBlank()) putExtra(EXTRA_MEDIA_TITLE, pageContext.mediaTitle)
+            if (pageContext.mediaChannel.isNotBlank()) putExtra(EXTRA_MEDIA_CHANNEL, pageContext.mediaChannel)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         sendBroadcast(intent)
@@ -259,11 +339,12 @@ class CollectionCaptureService : AccessibilityService() {
                 w,
                 h * (1f - progress),
                 intArrayOf(
-                    0xFF7C4DFF.toInt(), // ONEUI-OK: brand gradient
-                    0xFFFF4D8D.toInt(), // ONEUI-OK: brand gradient
-                    0xFFFF8A3D.toInt(), // ONEUI-OK: brand gradient
+                    0xFF2FD3A8.toInt(), // ONEUI-OK: Galaxy AI gradient
+                    0xFF2CC4DE.toInt(), // ONEUI-OK: Galaxy AI gradient
+                    0xFF387AFF.toInt(), // ONEUI-OK: Galaxy AI gradient
+                    0xFF6462F6.toInt(), // ONEUI-OK: Galaxy AI gradient
                 ),
-                floatArrayOf(0f, 0.52f, 1f),
+                floatArrayOf(0f, 0.35f, 0.7f, 1f),
                 Shader.TileMode.CLAMP,
             )
             paint.alpha = alpha
@@ -275,17 +356,64 @@ class CollectionCaptureService : AccessibilityService() {
     companion object {
         const val MY_COLLECTION_PACKAGE = "com.nessuno6.mycollection"
         const val ACTION_CAPTURE_AND_ANALYZE = "com.nessuno6.mycollection.ACTION_CAPTURE_AND_ANALYZE"
+        const val ACTION_SAVE_VOICE_NOTE = "com.nessuno6.mycollection.ACTION_SAVE_VOICE_NOTE"
+        const val ACTION_SAVE_VOICE_AUDIO = "com.nessuno6.mycollection.ACTION_SAVE_VOICE_AUDIO"
+        const val ACTION_VOICE_OVERLAY = "com.nessuno6.mycollection.ACTION_VOICE_OVERLAY"
+        const val EXTRA_TRANSCRIPT = "extra_transcript"
+        const val EXTRA_DURATION_MS = "extra_duration_ms"
         const val EXTRA_SOURCE_PACKAGE = "extra_source_package"
         const val EXTRA_SOURCE_APP = "extra_source_app"
+        const val EXTRA_SOURCE_URL = "extra_source_url"
+        const val EXTRA_MEDIA_TITLE = "extra_media_title"
+        const val EXTRA_MEDIA_CHANNEL = "extra_media_channel"
+
+        private const val PREFS_NAME = "collection_capture_prefs"
+        private const val KEY_VOICE_COMBO_ENABLED = "voice_combo_enabled"
+        private const val CHORD_WINDOW_MS = 350L
+        private const val COMBO_COOLDOWN_MS = 1200L
 
         @Volatile
         private var activeInstance: CollectionCaptureService? = null
 
         fun isRunning(): Boolean = activeInstance != null
 
+        fun activeServiceContext(): Context? = activeInstance
+
+        fun currentForegroundPackage(): String = activeInstance?.lastForegroundPackage.orEmpty()
+
+        fun isVoiceComboEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_VOICE_COMBO_ENABLED, true)
+
+        fun setVoiceComboEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_VOICE_COMBO_ENABLED, enabled)
+                .apply()
+        }
+
         fun requestCapture(delayMs: Long = 160L): Boolean {
             val svc = activeInstance ?: return false
             svc.triggerDelayedCapture(delayMs)
+            return true
+        }
+
+        fun showNativeVoiceOverlay(): Boolean {
+            val svc = activeInstance ?: return false
+            svc.triggerVoiceCapture()
+            return true
+        }
+
+        fun requestVoiceCapture(context: Context): Boolean {
+            val svc = activeInstance
+            if (svc != null) {
+                svc.triggerVoiceCapture()
+                return true
+            }
+            if (VoiceNoteShortcutService.showNativeVoiceOverlay()) {
+                return true
+            }
+            VoiceNoteShortcutService.launchVoiceOverlay(context)
             return true
         }
     }
