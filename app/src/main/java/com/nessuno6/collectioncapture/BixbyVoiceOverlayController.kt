@@ -123,12 +123,11 @@ class BixbyVoiceOverlayController(private val service: AccessibilityService) {
             setOnClickListener { cancelAndDismiss() }
         }
 
-        // 1. Soft Bixby-style luminous bottom aurora wash
-        val aurora = BottomAuroraView(service).apply {
+        // 1. Full-screen Bixby dim scrim + soft U-shaped ambient bottom/edge aurora (zero cutoff)
+        val aurora = BottomAuroraView(service, isDark).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                dp(260f),
-                Gravity.BOTTOM,
+                FrameLayout.LayoutParams.MATCH_PARENT,
             )
             alpha = 0f
         }
@@ -483,20 +482,23 @@ class BixbyVoiceOverlayController(private val service: AccessibilityService) {
         return if (id > 0) service.resources.getDimensionPixelSize(id) else (24 * service.resources.displayMetrics.density).toInt()
     }
 
-    private class BottomAuroraView(context: Context) : View(context) {
+    private class BottomAuroraView(context: Context, private val isDark: Boolean) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val scrimPaint = Paint().apply {
+            color = if (isDark) 0x52000000 else 0x2810141E
+        }
         private var pulse = 1f
-        private var rms = 0.30f
+        private var rms = 0.26f
         private var animator: ValueAnimator? = null
 
         fun setLevel(level: Float) {
-            rms = rms * 0.55f + level * 0.45f
+            rms = rms * 0.65f + level * 0.35f
             invalidate()
         }
 
         fun start() {
             animator?.cancel()
-            animator = ValueAnimator.ofFloat(0.86f, 1.14f).apply {
+            animator = ValueAnimator.ofFloat(0.92f, 1.06f).apply {
                 duration = 1200L
                 repeatCount = ValueAnimator.INFINITE
                 repeatMode = ValueAnimator.REVERSE
@@ -517,32 +519,74 @@ class BixbyVoiceOverlayController(private val service: AccessibilityService) {
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
-            val intensity = ((0.42f + rms * 0.28f) * pulse).coerceIn(0.25f, 0.74f)
+            val intensity = ((0.30f + rms * 0.14f) * pulse).coerceIn(0.24f, 0.48f)
+            val edgeRadius = maxOf(h * 0.38f, w * 0.65f)
+            val centerRadius = maxOf(h * 0.32f, w * 0.58f)
 
-            paint.shader = RadialGradient(
-                w * 0.22f,
-                h * 0.96f,
-                w * 0.80f,
+            // 1. Full-screen uniform cool-gray dim scrim
+            canvas.drawRect(0f, 0f, w, h, scrimPaint)
+
+            // 2. Soft vertical bottom wash sweeping into lower ~35-40% of viewport
+            paint.shader = android.graphics.LinearGradient(
+                0f,
+                0f,
+                0f,
+                h,
                 intArrayOf(
-                    Color.argb((intensity * 255).toInt(), 76, 155, 255),
-                    Color.argb((intensity * 0.48f * 255).toInt(), 107, 139, 255),
                     Color.TRANSPARENT,
+                    Color.TRANSPARENT,
+                    Color.argb((intensity * 0.22f * 255).toInt(), 143, 168, 255),
+                    Color.argb((intensity * 0.46f * 255).toInt(), 168, 148, 255),
+                    Color.argb((intensity * 0.62f * 255).toInt(), 154, 180, 255),
                 ),
-                floatArrayOf(0f, 0.55f, 1f),
+                floatArrayOf(0f, 0.56f, 0.76f, 0.90f, 1f),
                 Shader.TileMode.CLAMP,
             )
             canvas.drawRect(0f, 0f, w, h, paint)
 
+            // 3. Left & bottom-left periwinkle / sky blue lobe
             paint.shader = RadialGradient(
-                w * 0.80f,
-                h * 0.96f,
-                w * 0.76f,
+                w * 0.08f,
+                h * 0.93f,
+                edgeRadius,
                 intArrayOf(
-                    Color.argb((intensity * 0.88f * 255).toInt(), 166, 139, 255),
-                    Color.argb((intensity * 0.40f * 255).toInt(), 224, 155, 255),
+                    Color.argb((intensity * 0.95f * 255).toInt(), 92, 158, 255),
+                    Color.argb((intensity * 0.48f * 255).toInt(), 122, 174, 255),
+                    Color.argb((intensity * 0.12f * 255).toInt(), 122, 174, 255),
                     Color.TRANSPARENT,
                 ),
-                floatArrayOf(0f, 0.55f, 1f),
+                floatArrayOf(0f, 0.45f, 0.80f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(0f, 0f, w, h, paint)
+
+            // 4. Center soft violet / lavender lobe
+            paint.shader = RadialGradient(
+                w * 0.50f,
+                h * 0.97f,
+                centerRadius,
+                intArrayOf(
+                    Color.argb((intensity * 0.80f * 255).toInt(), 166, 140, 255),
+                    Color.argb((intensity * 0.34f * 255).toInt(), 182, 155, 255),
+                    Color.TRANSPARENT,
+                ),
+                floatArrayOf(0f, 0.50f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(0f, 0f, w, h, paint)
+
+            // 5. Right & bottom-right warm peach / pale coral lobe
+            paint.shader = RadialGradient(
+                w * 0.92f,
+                h * 0.93f,
+                edgeRadius,
+                intArrayOf(
+                    Color.argb((intensity * 0.85f * 255).toInt(), 245, 166, 184),
+                    Color.argb((intensity * 0.42f * 255).toInt(), 248, 185, 166),
+                    Color.argb((intensity * 0.10f * 255).toInt(), 230, 168, 215),
+                    Color.TRANSPARENT,
+                ),
+                floatArrayOf(0f, 0.45f, 0.80f, 1f),
                 Shader.TileMode.CLAMP,
             )
             canvas.drawRect(0f, 0f, w, h, paint)

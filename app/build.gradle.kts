@@ -12,8 +12,8 @@ android {
         applicationId = "com.nessuno6.collectioncapture"
         minSdk = 30
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.1.1"
+        versionCode = 5
+        versionName = "1.1.2"
 
         buildConfigField("String", "GITHUB_OWNER", "\"Nessuno6\"")
         buildConfigField("String", "GITHUB_REPO", "\"collection-capture\"")
